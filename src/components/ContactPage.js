@@ -62,6 +62,18 @@ export default function ContactPage() {
       });
   }, [selectedBatch]);
 
+  useEffect(() => {
+    if (window.location.hash === "#dashboard-support") {
+      const timer = setTimeout(() => {
+        const el = document.getElementById("dashboard-support");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth" });
+        }
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, []);
+
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -249,7 +261,7 @@ export default function ContactPage() {
         </section>
 
         {/* SSN YRC Dashboard Support Form */}
-        <section className="contact-central-card dashboard-support-card">
+        <section id="dashboard-support" className="contact-central-card dashboard-support-card">
           <h2>SSN YRC Dashboard Support</h2>
           <p className="section-subtitle">
             Need help with your Volunteer Dashboard? Report issues like Invalid Digital ID or missing attendance.

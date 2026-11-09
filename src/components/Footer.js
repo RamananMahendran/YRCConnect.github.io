@@ -23,6 +23,7 @@ export default function Footer() {
             <li><Link to="/about">About</Link></li>
             <li><Link to="/events">Events</Link></li>
             <li><Link to="/volunteer">Volunteer Portal</Link></li>
+            <li><Link to="/committee">Committee Portal</Link></li>
             <li><Link to="/contact">Contact</Link></li>
           </ul>
         </div>
@@ -61,7 +62,9 @@ export default function Footer() {
       </div>
 
       <div className="footer-bottom">
-        © SSN Youth Red Cross 2026
+        <span>© SSN Youth Red Cross 2026</span>
+        <span style={{ margin: "0 8px", opacity: 0.5 }}>•</span>
+        <Link to="/committee" style={{ color: "rgba(255,255,255,0.7)", textDecoration: "none" }}>Committee Portal</Link>
       </div>
     </footer>
   );

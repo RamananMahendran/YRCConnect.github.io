@@ -1,8 +1,12 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import "./VolunteerPortal.css";
 import Header from "./Header";
 import Footer from "./Footer";
+import StandaloneHeader from "./StandaloneHeader";
+import StandaloneFooter from "./StandaloneFooter";
 import {
   auth,
   googleProvider,
@@ -16,7 +20,13 @@ import {
   onAuthStateChanged
 } from "firebase/auth";
 
-export default function VolunteerPortal() {
+export default function VolunteerPortal({ isStandalone }) {
+  const location = useLocation();
+  const standaloneMode =
+    typeof isStandalone === "boolean"
+      ? isStandalone
+      : location.pathname === "/portal";
+
   // Auth state
   const [user, setUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
@@ -28,6 +38,7 @@ export default function VolunteerPortal() {
   const [portalData, setPortalData] = useState(null);
   const [portalLoading, setPortalLoading] = useState(false);
   const [portalError, setPortalError] = useState(null);
+  const [showBadgeModal, setShowBadgeModal] = useState(false);
 
   // Google Apps Script Web App URL
   const API_URL =
@@ -46,15 +57,23 @@ export default function VolunteerPortal() {
     const batch = id.substring(0, 2);
     const targetUrl = `${API_URL}?digitalId=${encodeURIComponent(id)}&batch=${encodeURIComponent(batch)}`;
 
-    fetch(targetUrl)
-      .then((res) => res.json())
+    fetch(targetUrl, {
+      method: "GET",
+      redirect: "follow"
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Server returned HTTP ${res.status}`);
+        }
+        return res.json();
+      })
       .then((data) => {
         if (data.error) {
           setPortalError(
             data.message ||
-              "Your Digital ID was not found in the active volunteer records for Batch of 20" +
-                batch +
-                "."
+            "Your Digital ID was not found in the active volunteer records for Batch of 20" +
+            batch +
+            "."
           );
         } else {
           setPortalData(data);
@@ -63,7 +82,7 @@ export default function VolunteerPortal() {
       })
       .catch((err) => {
         console.error("Portal API Fetch Error:", err);
-        setPortalError("Failed to interface with attendance database. Please try again later.");
+        setPortalError("Failed to interface with attendance database. Please try clicking 'Retry Fetching Records' below.");
         setPortalLoading(false);
       });
   }, [API_URL]);
@@ -158,9 +177,137 @@ export default function VolunteerPortal() {
     }
   };
 
+  // Helper to load image for PDF embedding
+  const loadImage = (url) => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  };
+
+  // Generate and Download Attendance PDF Statement
+  const handleDownloadPDF = async () => {
+    if (!portalData) return;
+
+    const doc = new jsPDF();
+    const batchYear = digitalId ? `20${digitalId.substring(0, 2)}` : "";
+
+    // Brand Header Bar
+    doc.setFillColor(30, 58, 138); // #1e3a8a
+    doc.rect(0, 0, 210, 24, "F");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(255, 255, 255);
+    doc.text("YOUTH RED CROSS (YRC) — SSN COLLEGE OF ENGINEERING", 12, 15);
+
+    // Embed SSN YRC Logo in the top right corner
+    try {
+      const logoUrl = `${process.env.PUBLIC_URL || ""}/ssn yrc logo.jpeg`;
+      const logoImg = await loadImage(logoUrl);
+      if (logoImg) {
+        // Position top-right at x: 182, y: 2, w: 20, h: 20
+        doc.addImage(logoImg, "JPEG", 162, 2, 40, 20);
+      }
+    } catch (err) {
+      console.warn("Could not load SSN YRC logo for PDF:", err);
+    }
+
+    // Document Title
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(30, 58, 138);
+    doc.text("Official Volunteer Attendance Statement", 14, 36);
+
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Generated on: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}`, 14, 43);
+
+    // Summary Box
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(14, 48, 182, 46, 3, 3, "FD");
+
+    const tenureDisplay = portalData.tensure || portalData.tenure || "N/A";
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Volunteer Name: ${portalData.name || "N/A"}`, 20, 58);
+    doc.text(`Digital ID: ${digitalId}`, 20, 66);
+    doc.text(`Department: ${portalData.dept || "N/A"}`, 20, 74);
+    if (portalData.regNo) {
+      doc.text(`Register No: ${portalData.regNo}`, 20, 82);
+    }
+
+    doc.text(`Batch: Batch of ${batchYear}`, 110, 58);
+    doc.text(`Tenure: ${tenureDisplay}`, 110, 66);
+    doc.text(`Total Attendance: ${portalData.attendance || 0} Hours`, 110, 74);
+    doc.text(`Honor Badge: ${portalData.badge ? `${portalData.badge} Badge` : "Volunteer Contributor"}`, 110, 82);
+
+    // Attended Events Table
+    doc.setFontSize(12);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(30, 58, 138);
+    doc.text("Verified Participation & Attended Events", 14, 104);
+
+    const tableRows = (portalData.events || []).map((evt, idx) => [
+      idx + 1,
+      evt.id || "N/A",
+      evt.name || "Unnamed Event",
+      evt.date || "N/A"
+    ]);
+
+    autoTable(doc, {
+      startY: 109,
+      head: [["#", "Event ID", "Event Name", "Date"]],
+      body: tableRows.length > 0 ? tableRows : [["-", "-", "No verified events recorded", "-"]],
+      headStyles: {
+        fillColor: [30, 58, 138],
+        textColor: [255, 255, 255],
+        fontStyle: "bold"
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252]
+      },
+      styles: {
+        fontSize: 9,
+        cellPadding: 4
+      },
+      columnStyles: {
+        0: { cellWidth: 12 },
+        1: { cellWidth: 35 },
+        2: { cellWidth: 95 },
+        3: { cellWidth: 40 }
+      }
+    });
+
+    // Footer signature / note
+    const finalY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 15 : 130;
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "italic");
+    doc.setTextColor(100, 116, 139);
+    doc.text("This document is an official electronically generated attendance statement issued by YRC Connect.", 14, finalY);
+
+    // Save PDF
+    const safeName = (portalData.name || "Volunteer").replace(/\s+/g, "_");
+    doc.save(`YRC_Attendance_${digitalId}_${safeName}.pdf`);
+  };
+
   return (
-    <div>
-      <Header />
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}>
+      {standaloneMode ? (
+        <StandaloneHeader
+          user={user}
+          digitalId={digitalId}
+          onSignOut={handleLogout}
+        />
+      ) : (
+        <Header />
+      )}
       <div className="portal-container">
         <div
           style={{
@@ -223,6 +370,13 @@ export default function VolunteerPortal() {
                   <span>🔒</span>
                   <span>Restricted to @{COLLEGE_DOMAIN}</span>
                 </div>
+
+                <div style={{ marginTop: "1.2rem", textAlign: "center", fontSize: "0.85rem", color: "#64748b" }}>
+                  <span>Committee Member? </span>
+                  <Link to="/committee" style={{ color: "#1e3a8a", fontWeight: "600", textDecoration: "underline" }}>
+                    Go to Committee Portal →
+                  </Link>
+                </div>
               </div>
 
               {authError && (
@@ -264,16 +418,40 @@ export default function VolunteerPortal() {
                   )}
 
                   <div className="portal-user-meta">
-                    <span className="portal-user-name">{user.displayName || "Volunteer"}</span>
+                    <span className="portal-user-name">
+                      {user.displayName || "Volunteer"}
+                      {portalData && (portalData.badge || portalData.attendance >= 80) && (
+                        <span className={`portal-header-badge-pill badge-${(portalData.badge || "Bronze").toLowerCase()}`}>
+                          {(portalData.badge === "Gold") && "🥇 Gold Honor"}
+                          {(portalData.badge === "Silver") && "🥈 Silver Honor"}
+                          {(portalData.badge === "Bronze" || !portalData.badge) && "🥉 Bronze Honor"}
+                        </span>
+                      )}
+                    </span>
                     <span className="portal-user-subtext">
                       <span className="portal-online-dot"></span>
                       <span>{user.email}</span>
                       <span className="portal-digital-pill">ID: {digitalId}</span>
+                      {(portalData?.tensure || portalData?.tenure) && (
+                        <span className="portal-tenure-pill" title="Active Volunteer Tenure">
+                          🗓️ {portalData.tensure || portalData.tenure}
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
 
                 <div className="portal-session-actions">
+                  {portalData && (
+                    <button
+                      type="button"
+                      className="portal-action-btn primary"
+                      onClick={handleDownloadPDF}
+                      title="Download Official Attendance PDF Statement"
+                    >
+                      📄 Download PDF
+                    </button>
+                  )}
                   <button type="button" className="portal-action-btn danger" onClick={handleLogout}>
                     🚪 Sign Out
                   </button>
@@ -329,20 +507,166 @@ export default function VolunteerPortal() {
                 <div className="portal-results-section">
                   <hr className="divider" />
 
-                  <div className="student-info-header" style={{ textAlign: "center", marginBottom: "1.5rem" }}>
+                  <div className="student-info-header" style={{ textAlign: "center", marginBottom: "1.2rem" }}>
                     <h3>Welcome, {portalData.name}</h3>
                     <p>
-                      {portalData.dept} - Batch of 20{digitalId.substring(0, 2)}
+                      {portalData.dept} • Batch of 20{digitalId.substring(0, 2)}
                     </p>
+                    {(portalData.tensure || portalData.tenure) && (
+                      <div className="portal-tenure-badge">
+                        <span className="tenure-badge-icon">⏳</span>
+                        <span className="tenure-badge-label">Tenure:</span>
+                        <span className="tenure-badge-value">{portalData.tensure || portalData.tenure}</span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="attendance-metric-card">
-                    <h3 style={{ marginBottom: "1rem" }}>Aggregated Attendance Status</h3>
-                    <div className="metric-display-badge">
-                      <span className="metric-number">{portalData.attendance}</span>
-                      <span className="metric-label">Hours Logged Attendance</span>
+                  {/* Profile Quick Details Strip */}
+                  <div className="portal-profile-chips">
+                    <div className="profile-chip">
+                      <span className="chip-label">Department</span>
+                      <span className="chip-value">{portalData.dept || "SSN"}</span>
                     </div>
+                    <div className="profile-chip">
+                      <span className="chip-label">Batch</span>
+                      <span className="chip-value">Batch of 20{digitalId.substring(0, 2)}</span>
+                    </div>
+                    {(portalData.tensure || portalData.tenure) && (
+                      <div className="profile-chip highlight">
+                        <span className="chip-label">Tenure</span>
+                        <span className="chip-value">{portalData.tensure || portalData.tenure}</span>
+                      </div>
+                    )}
+                    {portalData.regNo && (
+                      <div className="profile-chip">
+                        <span className="chip-label">Register Number</span>
+                        <span className="chip-value">{portalData.regNo}</span>
+                      </div>
+                    )}
                   </div>
+
+                  {/* Badges & Metrics Overview Section */}
+                  <div className="portal-metrics-grid">
+                    <div className="attendance-metric-card">
+                      <h3 style={{ marginBottom: "1rem" }}>Aggregated Attendance</h3>
+                      <div className="metric-display-badge">
+                        <span className="metric-number">{portalData.attendance}</span>
+                        <span className="metric-label">Hours Logged Attendance</span>
+                      </div>
+                    </div>
+
+                    {/* Featured Attendance Honor Badge Card */}
+                    {(() => {
+                      const effectiveBadge = portalData.badge || (portalData.attendance >= 80 ? "Bronze" : null);
+                      return (
+                        <div className={`badge-hero-card ${effectiveBadge ? `tier-${effectiveBadge.toLowerCase()}` : "tier-none"}`}>
+                          <div className="badge-hero-header">
+                            <div className="badge-icon-wrapper">
+                              {effectiveBadge === "Gold" && <span className="badge-icon">🥇</span>}
+                              {effectiveBadge === "Silver" && <span className="badge-icon">🥈</span>}
+                              {effectiveBadge === "Bronze" && <span className="badge-icon">🥉</span>}
+                              {!effectiveBadge && <span className="badge-icon">🎖️</span>}
+                            </div>
+                            <div className="badge-title-block">
+                              <span className="badge-kicker">Batch Honor Badge</span>
+                              <h4 className="badge-title">
+                                {effectiveBadge ? `${effectiveBadge} Attendance Honor` : "Volunteer Contributor"}
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              className="badge-info-btn"
+                              title="View Badge Criteria"
+                              onClick={() => setShowBadgeModal(true)}
+                            >
+                              ℹ️ Criteria
+                            </button>
+                          </div>
+
+                          <div className="badge-hero-body">
+                            {effectiveBadge ? (
+                              <div className="badge-rank-details">
+                                <span className="badge-percentile-tag">
+                                  {portalData.percentile ? `Top ${portalData.percentile} Percentile in Batch '20${digitalId.substring(0, 2)}` : `${effectiveBadge} Honor • 80+ Hours Qualified`}
+                                </span>
+                                {portalData.rank && portalData.totalVolunteers ? (
+                                  <span className="badge-rank-subtext">
+                                    Ranked <strong>#{portalData.rank}</strong> of {portalData.totalVolunteers} active volunteers
+                                  </span>
+                                ) : (
+                                  <span className="badge-rank-subtext">
+                                    Logged <strong>{portalData.attendance}</strong> verified attendance hours
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <p className="badge-none-subtext">
+                                A minimum of <strong>80 attendance hours</strong> is required to qualify for batch badges. You currently have <strong>{portalData.attendance}</strong> hours logged. Please earn more attendance by participating in upcoming YRC events!
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Badge Criteria Modal */}
+                  {showBadgeModal && (
+                    <div className="badge-modal-overlay" onClick={() => setShowBadgeModal(false)}>
+                      <div className="badge-modal-content" onClick={(e) => e.stopPropagation()}>
+                        <div className="badge-modal-header">
+                          <h3>🏆 YRC Attendance Badge System</h3>
+                          <button
+                            type="button"
+                            className="badge-modal-close"
+                            onClick={() => setShowBadgeModal(false)}
+                          >
+                            ✖
+                          </button>
+                        </div>
+                        <div className="badge-modal-body">
+                          <p>
+                            Badges are automatically awarded to active volunteers who have logged at least <strong>80 attendance hours</strong> based on percentile ranking within their batch:
+                          </p>
+                          <div className="badge-criteria-list">
+                            <div className="badge-criteria-item gold">
+                              <span className="criteria-badge-icon">🥇</span>
+                              <div>
+                                <strong>Gold Badge</strong>
+                                <p>Awarded to the <strong>Top 10 Percentile</strong> attendance holders in each batch (Min. 80 hrs).</p>
+                              </div>
+                            </div>
+                            <div className="badge-criteria-item silver">
+                              <span className="criteria-badge-icon">🥈</span>
+                              <div>
+                                <strong>Silver Badge</strong>
+                                <p>Awarded to the <strong>Next 20 Percentile</strong> (Top 10 – 30 Percentile) attendance holders (Min. 80 hrs).</p>
+                              </div>
+                            </div>
+                            <div className="badge-criteria-item bronze">
+                              <span className="criteria-badge-icon">🥉</span>
+                              <div>
+                                <strong>Bronze Badge</strong>
+                                <p>Awarded to the <strong>Next 30 Percentile</strong> (Top 30 – 60 Percentile) attendance holders (Min. 80 hrs).</p>
+                              </div>
+                            </div>
+                          </div>
+                          <p className="badge-modal-note">
+                            * A minimum threshold of 80 attendance hours is required for badge eligibility. Volunteers below 80 hours are encouraged to earn more attendance by participating in YRC events. Ties share the highest earned tier position.
+                          </p>
+                        </div>
+                        <div className="badge-modal-footer">
+                          <button
+                            type="button"
+                            className="portal-action-btn"
+                            onClick={() => setShowBadgeModal(false)}
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="events-timeline-section">
                     <div
@@ -350,18 +674,12 @@ export default function VolunteerPortal() {
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
-                        marginBottom: "15px"
+                        marginBottom: "15px",
+                        flexWrap: "wrap",
+                        gap: "10px"
                       }}
                     >
                       <h3 style={{ margin: 0 }}>Attended Events ({portalData.events.length})</h3>
-                      <button
-                        type="button"
-                        onClick={() => fetchVolunteerRecords(digitalId)}
-                        className="portal-link-btn"
-                        style={{ fontSize: "0.82rem" }}
-                      >
-                        🔄 Refresh Data
-                      </button>
                     </div>
 
                     {portalData.events.length === 0 ? (
@@ -402,7 +720,7 @@ export default function VolunteerPortal() {
           )}
         </div>
       </div>
-      <Footer />
+      {standaloneMode ? <StandaloneFooter /> : <Footer />}
     </div>
   );
 }
