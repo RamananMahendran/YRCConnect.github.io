@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import "./CommitteePortal.css";
 import Header from "./Header";
 import Footer from "./Footer";
@@ -435,6 +437,185 @@ export default function CommitteePortal({ isStandalone }) {
     document.body.removeChild(link);
   };
 
+  // Helper to load image for PDF embedding
+  const loadImage = (url) => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  };
+
+  // -------------------------------------------------------------
+  // Export Students with < 80 Hours Attendance (Department-Wise PDF)
+  // -------------------------------------------------------------
+  const handleExportBelow80PDF = async () => {
+    if (currentBatchStudents.length === 0) return;
+
+    const below80Students = currentBatchStudents.filter(
+      (s) => (Number(s.attendance) || 0) < 80
+    );
+
+    // Group by department
+    const deptMap = {};
+    below80Students.forEach((s) => {
+      const deptName = (s.dept || "Unknown Department").trim() || "Unknown Department";
+      if (!deptMap[deptName]) {
+        deptMap[deptName] = [];
+      }
+      deptMap[deptName].push(s);
+    });
+
+    const sortedDepts = Object.keys(deptMap).sort((a, b) =>
+      a.localeCompare(b)
+    );
+
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    // Brand Header Bar
+    doc.setFillColor(30, 58, 138); // #1e3a8a
+    doc.rect(0, 0, pageWidth, 24, "F");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(255, 255, 255);
+    doc.text("YOUTH RED CROSS (YRC) — SSN COLLEGE OF ENGINEERING", 12, 15);
+
+    try {
+      const logoUrl = `${process.env.PUBLIC_URL || ""}/ssn yrc logo.jpeg`;
+      const logoImg = await loadImage(logoUrl);
+      if (logoImg) {
+        doc.addImage(logoImg, "JPEG", 162, 2, 40, 20);
+      }
+    } catch (err) {
+      console.warn("Could not load SSN YRC logo for PDF:", err);
+    }
+
+    // Document Title
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(15);
+    doc.setTextColor(30, 58, 138);
+    doc.text(
+      `Volunteers Below 80 Hours Attendance — YRC '${selectedBatch}`,
+      14,
+      36
+    );
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.setTextColor(100, 116, 139);
+    const generatedDate = new Date().toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric"
+    });
+    doc.text(
+      `Department-Wise Report  •  Generated on: ${generatedDate}  •  Total Students (< 80 hrs): ${below80Students.length} across ${sortedDepts.length} Department${sortedDepts.length === 1 ? "" : "s"}`,
+      14,
+      43
+    );
+
+    let currentY = 52;
+
+    if (sortedDepts.length === 0) {
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(11);
+      doc.setTextColor(22, 163, 74);
+      doc.text(
+        `All volunteers in YRC '${selectedBatch} have 80 or more hours of attendance.`,
+        14,
+        currentY
+      );
+    } else {
+      sortedDepts.forEach((deptName) => {
+        const studentsInDept = [...deptMap[deptName]].sort((a, b) => {
+          const diff = (Number(b.attendance) || 0) - (Number(a.attendance) || 0);
+          if (diff !== 0) return diff;
+          return String(a.name || "").localeCompare(String(b.name || ""));
+        });
+
+        // Ensure enough room for department header + table header + at least 1 row
+        if (currentY > pageHeight - 45) {
+          doc.addPage();
+          currentY = 20;
+        }
+
+        // Department Section Header
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11.5);
+        doc.setTextColor(30, 58, 138);
+        doc.text(
+          `${deptName} (${studentsInDept.length} Volunteer${studentsInDept.length === 1 ? "" : "s"})`,
+          14,
+          currentY
+        );
+
+        const tableRows = studentsInDept.map((s, idx) => [
+          idx + 1,
+          s.regNo || "—",
+          s.digitalId || "—",
+          s.name || "Volunteer",
+          s.gender || "—",
+          `${Number(s.attendance) || 0} hrs`
+        ]);
+
+        autoTable(doc, {
+          startY: currentY + 4,
+          head: [["#", "Register No", "Digital ID", "Name", "Gender", "Attendance"]],
+          body: tableRows,
+          margin: { left: 14, right: 14, bottom: 20 },
+          headStyles: {
+            fillColor: [30, 58, 138],
+            textColor: [255, 255, 255],
+            fontStyle: "bold"
+          },
+          alternateRowStyles: {
+            fillColor: [248, 250, 252]
+          },
+          styles: {
+            fontSize: 8.5,
+            cellPadding: 3
+          },
+          columnStyles: {
+            0: { cellWidth: 10, halign: "center" },
+            1: { cellWidth: 34 },
+            2: { cellWidth: 24 },
+            3: { cellWidth: 62 },
+            4: { cellWidth: 22, halign: "center" },
+            5: { cellWidth: 30, halign: "center" }
+          }
+        });
+
+        currentY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : currentY + 20) + 12;
+      });
+    }
+
+    // Add page footers
+    const totalPages = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= totalPages; i++) {
+      doc.setPage(i);
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(
+        "Issued by SSN Youth Red Cross Committee Portal — Volunteers with < 80 Attendance Hours",
+        14,
+        pageHeight - 10
+      );
+      doc.text(
+        `Page ${i} of ${totalPages}`,
+        pageWidth - 14,
+        pageHeight - 10,
+        { align: "right" }
+      );
+    }
+
+    doc.save(`SSN_YRC_Batch_${selectedBatch}_Below_80_Hours_Dept_Wise.pdf`);
+  };
+
   return (
     <div className="committee-portal-container">
       {standaloneMode ? (
@@ -783,19 +964,12 @@ export default function CommitteePortal({ isStandalone }) {
                                         ({ev.totalBoys} Boys • {ev.totalGirls} Girls)
                                       </span>
                                     </div>
-                                    {ev.totalExpenses > 0 ? (
+                                    {ev.totalExpenses > 0 && (
                                       <span
                                         className="expense-pill active"
                                         title={`Total Budget Expenses: ₹${Number(ev.totalExpenses).toLocaleString("en-IN")}`}
                                       >
                                         💰 ₹{Number(ev.totalExpenses).toLocaleString("en-IN")}
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className="expense-pill pending"
-                                        title="Finance record pending or ₹0"
-                                      >
-                                        💰 Pending
                                       </span>
                                     )}
                                   </div>
@@ -851,63 +1025,61 @@ export default function CommitteePortal({ isStandalone }) {
                                         </div>
                                       </div>
 
-                                      {/* Finance & Budget Banner */}
-                                      <div className="finance-budget-banner">
-                                        <div className="finance-banner-left">
-                                          <div className="finance-banner-icon">💰</div>
-                                          <div className="finance-banner-info">
-                                            <span className="finance-banner-label">
-                                              Event Budget & Total Cost
-                                            </span>
-                                            <div className="finance-amount-display">
-                                              {ev.totalExpenses > 0 ? (
-                                                <span className="finance-amount-val">
-                                                  ₹{Number(ev.totalExpenses).toLocaleString("en-IN")}
-                                                </span>
-                                              ) : (
-                                                <span className="finance-amount-empty">
-                                                  Pending / Not Recorded
-                                                </span>
-                                              )}
-                                              <span className="finance-event-code">({ev.eventCode})</span>
+                                      {/* Finance & Budget Banner (only shown if finance info or link exists) */}
+                                      {(ev.totalExpenses > 0 || ev.financeLink) && (
+                                        <div className="finance-budget-banner">
+                                          <div className="finance-banner-left">
+                                            <div className="finance-banner-icon">💰</div>
+                                            <div className="finance-banner-info">
+                                              <span className="finance-banner-label">
+                                                Event Budget & Total Cost
+                                              </span>
+                                              <div className="finance-amount-display">
+                                                {ev.totalExpenses > 0 ? (
+                                                  <span className="finance-amount-val">
+                                                    ₹{Number(ev.totalExpenses).toLocaleString("en-IN")}
+                                                  </span>
+                                                ) : (
+                                                  <span className="finance-amount-empty">
+                                                    ₹0
+                                                  </span>
+                                                )}
+                                                <span className="finance-event-code">({ev.eventCode})</span>
+                                              </div>
                                             </div>
                                           </div>
-                                        </div>
 
-                                        <div
-                                          className="finance-banner-actions"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          {getPdfDownloadUrl(ev.financeLink, ev.financePdfLink) ? (
-                                            <>
-                                              <a
-                                                href={getPdfDownloadUrl(ev.financeLink, ev.financePdfLink)}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="finance-action-btn download-pdf"
-                                                title="Download Budget & Expense Sheet Tab as PDF"
-                                              >
-                                                📥 Download Budget PDF
-                                              </a>
-                                              {ev.financeLink && (
+                                          <div
+                                            className="finance-banner-actions"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            {getPdfDownloadUrl(ev.financeLink, ev.financePdfLink) && (
+                                              <>
                                                 <a
-                                                  href={ev.financeLink}
+                                                  href={getPdfDownloadUrl(ev.financeLink, ev.financePdfLink)}
                                                   target="_blank"
                                                   rel="noopener noreferrer"
-                                                  className="finance-action-btn open-sheet"
-                                                  title="Open Event Finance Tab in Google Sheets"
+                                                  className="finance-action-btn download-pdf"
+                                                  title="Download Budget & Expense Sheet Tab as PDF"
                                                 >
-                                                  📊 Open Sheet ↗
+                                                  📥 Download Budget PDF
                                                 </a>
-                                              )}
-                                            </>
-                                          ) : (
-                                            <span className="finance-no-record-badge">
-                                              ⚠️ No Finance Link Attached
-                                            </span>
-                                          )}
+                                                {ev.financeLink && (
+                                                  <a
+                                                    href={ev.financeLink}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="finance-action-btn open-sheet"
+                                                    title="Open Event Finance Tab in Google Sheets"
+                                                  >
+                                                    📊 Open Sheet ↗
+                                                  </a>
+                                                )}
+                                              </>
+                                            )}
+                                          </div>
                                         </div>
-                                      </div>
+                                      )}
 
                                       <div className="year-wise-grid">
                                         {/* YRC '26 Card (1st Year) */}
@@ -1067,15 +1239,26 @@ export default function CommitteePortal({ isStandalone }) {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    className="committee-btn export-btn"
-                    onClick={handleExportCSV}
-                    disabled={sortedStudents.length === 0}
-                    title="Export Current Filtered List to CSV"
-                  >
-                    📥 Export CSV
-                  </button>
+                  <div className="batch-export-actions">
+                    <button
+                      type="button"
+                      className="committee-btn export-pdf-btn"
+                      onClick={handleExportBelow80PDF}
+                      disabled={currentBatchStudents.length === 0}
+                      title="Export department-wise PDF of students with less than 80 hours attendance"
+                    >
+                      📄 Export &lt; 80 Hrs PDF (Dept-wise)
+                    </button>
+                    <button
+                      type="button"
+                      className="committee-btn export-btn"
+                      onClick={handleExportCSV}
+                      disabled={sortedStudents.length === 0}
+                      title="Export Current Filtered List to CSV"
+                    >
+                      📥 Export CSV
+                    </button>
+                  </div>
                 </div>
 
                 {/* Batch Summary Stats */}

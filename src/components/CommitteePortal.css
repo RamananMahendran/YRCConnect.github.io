@@ -473,6 +473,13 @@
   gap: 8px;
 }
 
+.batch-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .batch-pill-btn {
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
@@ -557,6 +564,15 @@
 
 .committee-btn.export-btn:hover:not(:disabled) {
   background: #047857;
+}
+
+.committee-btn.export-pdf-btn {
+  background: #1e3a8a;
+  color: #ffffff;
+}
+
+.committee-btn.export-pdf-btn:hover:not(:disabled) {
+  background: #1d4ed8;
 }
 
 .committee-btn:disabled {

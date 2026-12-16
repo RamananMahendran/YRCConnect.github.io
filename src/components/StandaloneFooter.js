@@ -1,6 +1,8 @@
 import React from "react";
-import { Link } from "react-router-dom";
 import "./StandaloneFooter.css";
+
+const SUPPORT_FORM_URL =
+  "https://script.google.com/a/macros/ssn.edu.in/s/AKfycbyL7rXbKFdXMFbHjxR3g_lWvGWzQQ6vJNqq11TgSOGogP7oBYqCQWB2hiMkp5W-JVUe5w/exec";
 
 export default function StandaloneFooter() {
   return (
@@ -13,7 +15,14 @@ export default function StandaloneFooter() {
         </div>
 
         <div className="standalone-footer-links">
-          <Link to="/contact#dashboard-support" className="footer-link">Contact Support</Link>
+          <a
+            href={SUPPORT_FORM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="footer-link"
+          >
+            Contact Support
+          </a>
         </div>
       </div>
       <div className="standalone-footer-bottom">

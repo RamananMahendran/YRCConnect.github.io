@@ -65,6 +65,15 @@ export default function Footer() {
         <span>© SSN Youth Red Cross 2026</span>
         <span style={{ margin: "0 8px", opacity: 0.5 }}>•</span>
         <Link to="/committee" style={{ color: "rgba(255,255,255,0.7)", textDecoration: "none" }}>Committee Portal</Link>
+        <span style={{ margin: "0 8px", opacity: 0.5 }}>•</span>
+        <a
+          href="https://script.google.com/a/macros/ssn.edu.in/s/AKfycbyL7rXbKFdXMFbHjxR3g_lWvGWzQQ6vJNqq11TgSOGogP7oBYqCQWB2hiMkp5W-JVUe5w/exec"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: "rgba(255,255,255,0.7)", textDecoration: "none" }}
+        >
+          Support Form
+        </a>
       </div>
     </footer>
   );
